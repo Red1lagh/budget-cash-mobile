@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f6f5c">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+<title>Espèces</title>
+</head>
+<body>
+<header>
+  <h1>💶 Espèces</h1>
+  <label class="pays">Pays actuel
+    <select id="pays"></select>
+  </label>
+</header>
+<div id="rappel" class="bandeau" hidden></div>
+<main>
+  <section id="vue-saisie">
+    <div class="segments" id="types">
+      <button data-type="depense" class="actif">🧾 Dépense</button>
+      <button data-type="change">🔄 Change</button>
+      <button data-type="vente">💰 Vente</button>
+    </div>
+    <form id="form" autocomplete="off"></form>
+  </section>
+  <section id="vue-liste" hidden></section>
+  <section id="vue-reglages" hidden></section>
+</main>
+<div id="toast" role="status"></div>
+<nav id="nav">
+  <button data-vue="saisie" class="actif">➕<span>Saisie</span></button>
+  <button data-vue="liste">📋<span>Liste</span></button>
+  <button data-vue="reglages">⚙️<span>Export</span></button>
+</nav>
+<script src="zip.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
