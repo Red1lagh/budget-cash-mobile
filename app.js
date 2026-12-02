@@ -78,19 +78,33 @@ function remplirSous(cat, sous) {
   el.innerHTML = c.sous_categories.map(s => `<option ${s === sous ? "selected" : ""}>${esc(s)}</option>`).join("");
 }
 
+// Tout ce qui peut être choisi pour un crédit : crédits connus (actifs d'abord), personnes / organismes connus de l'outil,
+// et noms ajoutés ici depuis le dernier catalogue.
+function interlocuteurs() {
+  const prets = ((catalogue && catalogue.credits) || []).map(p => ({ cle: "L:" + p.id, nom: p.nom, devise: p.devise, type: p.type, actif: p.actif !== false }));
+  const vus = new Set(prets.map(p => p.nom.toLowerCase()));
+  const autres = [];
+  for (const p of [...((catalogue && catalogue.personnes) || []), ...(reglages.nouveaux || [])]) {
+    if (vus.has(p.nom.toLowerCase())) continue; vus.add(p.nom.toLowerCase());
+    autres.push({ cle: "N:" + p.nom, nom: p.nom, devise: null, type: p.type || "p", actif: true });
+  }
+  return [...prets, ...autres.sort((a, b) => a.nom.localeCompare(b.nom, "fr"))];
+}
+
 function dessinerForm() {
   const e = edition || {};
   const t = typeCourant, f = $("#form"), dev = e.devise || reglages.devise, date = e.date || aujourdhui();
   document.querySelectorAll("#types button").forEach(b => b.classList.toggle("actif", b.dataset.type === t));
   let h = "";
   if (t === "credit") {
-    const prets = (catalogue && catalogue.credits) || [];
-    const sel = e.credit_id || (prets[0] && !e.credit_nom ? prets[0].id : "");
+    const liste = interlocuteurs();
+    let sel = e.credit_id ? "L:" + e.credit_id : (e.credit_nom ? "N:" + e.credit_nom : (liste[0] ? liste[0].cle : ""));
+    if (!liste.some(p => p.cle === sel)) sel = "";
     h += `<div class="ligne2"><label class="champ">Sens<select id="sens">
             <option value="recu" ${e.sens !== "paye" ? "selected" : ""}>J'ai reçu des espèces</option>
             <option value="paye" ${e.sens === "paye" ? "selected" : ""}>J'ai remboursé en espèces</option></select></label>
-          <label class="champ">Personne / organisme<select id="credit">${prets.map(p => `<option value="${p.id}" ${p.id === sel ? "selected" : ""}>${esc(p.nom)} (${esc(p.devise)})</option>`).join("")}
-            <option value="" ${!sel ? "selected" : ""}>➕ Autre…</option></select></label></div>
+          <label class="champ">Personne / organisme<select id="credit">${liste.map(p => `<option value="${esc(p.cle)}" ${p.cle === sel ? "selected" : ""}>${esc(p.nom)}${p.devise ? " (" + esc(p.devise) + ")" : ""}${p.actif ? "" : " · clos"}</option>`).join("")}
+            <option value="" ${!sel ? "selected" : ""}>➕ Nouveau…</option></select></label></div>
           <div id="blocNom"></div>
           <div class="ligne"><label class="champ">Montant<input id="montant" inputmode="decimal" value="${esc(e.montant ?? "")}"></label>
           <label class="champ">Devise<select id="devise">${SUIVIES.map(d => `<option ${d === (SUIVIES.includes(dev) ? dev : "EUR") ? "selected" : ""}>${d}</option>`).join("")}</select></label></div>
@@ -132,13 +146,14 @@ function dessinerForm() {
   if ($("#annuler")) $("#annuler").addEventListener("click", () => { edition = null; dessinerForm(); });
 }
 function creditChoisi() {
-  const v = $("#credit").value; return v ? ((catalogue.credits || []).find(p => String(p.id) === v) || null) : null;
+  const v = $("#credit").value; return v ? (interlocuteurs().find(p => p.cle === v) || null) : null;
 }
 function majCredit() {
   const e = edition || {}, c = creditChoisi(), nom = $("#blocNom"), conv = $("#blocConv");
   nom.innerHTML = c ? "" : `<label class="champ">Nom de la personne ou de l'organisme<input id="credit_nom" value="${esc(e.credit_nom || "")}"></label>
+    <label class="case"><input type="checkbox" id="credit_org" ${e.credit_type === "m" ? "checked" : ""}> 🏢 C'est un organisme (société, banque, administration…)</label>
     <p class="petit">Il sera créé dans l'outil à l'import.</p>`;
-  conv.innerHTML = c && c.devise !== $("#devise").value
+  conv.innerHTML = c && c.devise && c.devise !== $("#devise").value
     ? `<label class="champ">Montant en ${esc(c.devise)} (devise du crédit ; sinon demandé sur le PC)<input id="conv" inputmode="decimal" value="${esc(e.montant_recu ?? "")}"></label>` : "";
 }
 function majDevise() {
@@ -175,12 +190,20 @@ $("#form").addEventListener("submit", async ev => {
   if (!montant || montant <= 0) return toast("Montant à saisir");
   if (!date) return toast("Date à saisir");
   const s = { uid: edition ? edition.uid : uuid(), type: t, date, montant, devise: $("#devise").value, categorie: null, sous_categorie: null,
-    libelle: null, voyage_id: null, montant_eur: null, montant_recu: null, devise_recue: null, photo: null, credit_id: null, credit_nom: null, sens: null, envoye: false, cree: edition ? edition.cree : new Date().toISOString() };
+    libelle: null, voyage_id: null, montant_eur: null, montant_recu: null, devise_recue: null, photo: null, credit_id: null, credit_nom: null, credit_type: null, sens: null, envoye: false, cree: edition ? edition.cree : new Date().toISOString() };
   if (t === "credit") {
     const c = creditChoisi();
     s.sens = $("#sens").value; s.libelle = $("#libelle").value.trim() || null;
-    if (c) { s.credit_id = c.id; if ($("#conv")) { s.montant_recu = nombre($("#conv").value); s.devise_recue = c.devise; } }
-    else { s.credit_nom = $("#credit_nom").value.trim().replace(/\s+/g, " "); if (!s.credit_nom) return toast("Nom à saisir"); }
+    if (c && c.cle.startsWith("L:")) { s.credit_id = +c.cle.slice(2); if ($("#conv")) { s.montant_recu = nombre($("#conv").value); s.devise_recue = c.devise; } }
+    else if (c) { s.credit_nom = c.nom; s.credit_type = c.type; }
+    else {
+      s.credit_nom = $("#credit_nom").value.trim().replace(/\s+/g, " "); if (!s.credit_nom) return toast("Nom à saisir");
+      s.credit_type = $("#credit_org").checked ? "m" : "p";
+    }
+    if (s.credit_nom) {      // le nom reste proposé sur le téléphone jusqu'au prochain catalogue
+      reglages.nouveaux = [...(reglages.nouveaux || []).filter(p => p.nom.toLowerCase() !== s.credit_nom.toLowerCase()), { nom: s.credit_nom, type: s.credit_type }];
+      ecrire("esp_reglages", reglages);
+    }
   } else if (t === "change") {
     s.montant_recu = nombre($("#recu").value); s.devise_recue = $("#devise_recue").value;
     if (!s.montant_recu || s.montant_recu <= 0) return toast("Montant reçu à saisir");
@@ -246,7 +269,7 @@ async function dessinerListe() {
 
 // ---------- export / catalogue ----------
 const csvCase = v => { const t = v == null ? "" : String(v); return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
-const COLONNES = ["uid", "type", "date", "montant", "devise", "categorie", "sous_categorie", "libelle", "voyage_id", "montant_eur", "montant_recu", "devise_recue", "photo", "credit_id", "credit_nom", "sens"];
+const COLONNES = ["uid", "type", "date", "montant", "devise", "categorie", "sous_categorie", "libelle", "voyage_id", "montant_eur", "montant_recu", "devise_recue", "photo", "credit_id", "credit_nom", "sens", "credit_type"];
 async function construireZip(tout) {
   const lignes = (await toutes()).filter(s => tout || !s.envoye).sort((a, b) => a.date.localeCompare(b.date));
   if (!lignes.length) return null;
@@ -262,7 +285,7 @@ async function construireZip(tout) {
 }
 async function dessinerReglages() {
   const toutesS = await toutes(), n = toutesS.filter(s => !s.envoye).length;
-  const cat = catalogue ? `Catalogue du ${esc(catalogue.genere_le)} : ${catalogue.categories.length} catégories, ${catalogue.voyages.length} voyage(s), ${(catalogue.credits || []).length} crédit(s), devises ${esc(catalogue.devises.join(", "))}.` : "Aucun catalogue chargé.";
+  const cat = catalogue ? `Catalogue du ${esc(catalogue.genere_le)} : ${catalogue.categories.length} catégories, ${catalogue.voyages.length} voyage(s), ${(catalogue.credits || []).length} crédit(s), ${(catalogue.personnes || []).length} autre(s) personne(s)/organisme(s), devises ${esc(catalogue.devises.join(", "))}.` : "Aucun catalogue chargé.";
   const der = reglages.derniere_export ? `Dernier export : ${reglages.derniere_export.slice(0, 10)}` : "Jamais exporté";
   $("#vue-reglages").innerHTML = `
     <div class="carte"><h3>📦 Envoyer les saisies au PC</h3>
