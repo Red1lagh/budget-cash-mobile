@@ -1,5 +1,5 @@
 // Service worker : l'appli complète est mise en cache, elle s'ouvre donc sans connexion.
-const CACHE = "especes-v1";
+const CACHE = "especes-v2";
 const FICHIERS = ["./", "./index.html", "./style.css", "./app.js", "./zip.js", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FICHIERS)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", e => {

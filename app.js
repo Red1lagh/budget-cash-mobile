@@ -83,7 +83,20 @@ function dessinerForm() {
   const t = typeCourant, f = $("#form"), dev = e.devise || reglages.devise, date = e.date || aujourdhui();
   document.querySelectorAll("#types button").forEach(b => b.classList.toggle("actif", b.dataset.type === t));
   let h = "";
-  if (t === "change") {
+  if (t === "credit") {
+    const prets = (catalogue && catalogue.credits) || [];
+    const sel = e.credit_id || (prets[0] && !e.credit_nom ? prets[0].id : "");
+    h += `<div class="ligne2"><label class="champ">Sens<select id="sens">
+            <option value="recu" ${e.sens !== "paye" ? "selected" : ""}>J'ai reçu des espèces</option>
+            <option value="paye" ${e.sens === "paye" ? "selected" : ""}>J'ai remboursé en espèces</option></select></label>
+          <label class="champ">Personne / organisme<select id="credit">${prets.map(p => `<option value="${p.id}" ${p.id === sel ? "selected" : ""}>${esc(p.nom)} (${esc(p.devise)})</option>`).join("")}
+            <option value="" ${!sel ? "selected" : ""}>➕ Autre…</option></select></label></div>
+          <div id="blocNom"></div>
+          <div class="ligne"><label class="champ">Montant<input id="montant" inputmode="decimal" value="${esc(e.montant ?? "")}"></label>
+          <label class="champ">Devise<select id="devise">${SUIVIES.map(d => `<option ${d === (SUIVIES.includes(dev) ? dev : "EUR") ? "selected" : ""}>${d}</option>`).join("")}</select></label></div>
+          <div id="blocConv"></div>
+          <label class="champ">Note (facultatif)<input id="libelle" value="${esc(e.libelle || "")}" placeholder="Prêt, remboursement partiel…"></label>`;
+  } else if (t === "change") {
     h += `<div class="ligne"><label class="champ">Montant donné<input id="montant" inputmode="decimal" value="${esc(e.montant ?? "")}"></label>
           <label class="champ">Devise<select id="devise">${optionsDevise(dev)}</select></label></div>
           <div class="ligne"><label class="champ">Montant reçu<input id="recu" inputmode="decimal" value="${esc(e.montant_recu ?? "")}"></label>
@@ -107,7 +120,7 @@ function dessinerForm() {
   f.innerHTML = h;
   photo = e.photo || null;
   if (t === "depense") remplirSous(e.categorie, e.sous_categorie);
-  majDevise(); majVoyage();
+  majDevise(); majVoyage(); if (t === "credit") { majCredit(); $("#credit").addEventListener("change", majCredit); $("#devise").addEventListener("change", majCredit); }
   f.querySelectorAll("[data-rec]").forEach(b => b.addEventListener("click", () => {
     const r = reglages.recentes[+b.dataset.rec]; $("#cat").value = r[0]; remplirSous(r[0], r[1]);
   }));
@@ -117,6 +130,16 @@ function dessinerForm() {
   if ($("#devise_recue")) { ["#montant", "#recu", "#devise", "#devise_recue"].forEach(s => $(s).addEventListener("input", majTaux)); majTaux(); }
   if ($("#photo")) $("#photo").addEventListener("change", chargerPhoto);
   if ($("#annuler")) $("#annuler").addEventListener("click", () => { edition = null; dessinerForm(); });
+}
+function creditChoisi() {
+  const v = $("#credit").value; return v ? ((catalogue.credits || []).find(p => String(p.id) === v) || null) : null;
+}
+function majCredit() {
+  const e = edition || {}, c = creditChoisi(), nom = $("#blocNom"), conv = $("#blocConv");
+  nom.innerHTML = c ? "" : `<label class="champ">Nom de la personne ou de l'organisme<input id="credit_nom" value="${esc(e.credit_nom || "")}"></label>
+    <p class="petit">Il sera créé dans l'outil à l'import.</p>`;
+  conv.innerHTML = c && c.devise !== $("#devise").value
+    ? `<label class="champ">Montant en ${esc(c.devise)} (devise du crédit ; sinon demandé sur le PC)<input id="conv" inputmode="decimal" value="${esc(e.montant_recu ?? "")}"></label>` : "";
 }
 function majDevise() {
   const b = $("#blocEur"); if (!b) return;
@@ -152,8 +175,13 @@ $("#form").addEventListener("submit", async ev => {
   if (!montant || montant <= 0) return toast("Montant à saisir");
   if (!date) return toast("Date à saisir");
   const s = { uid: edition ? edition.uid : uuid(), type: t, date, montant, devise: $("#devise").value, categorie: null, sous_categorie: null,
-    libelle: null, voyage_id: null, montant_eur: null, montant_recu: null, devise_recue: null, photo: null, envoye: false, cree: edition ? edition.cree : new Date().toISOString() };
-  if (t === "change") {
+    libelle: null, voyage_id: null, montant_eur: null, montant_recu: null, devise_recue: null, photo: null, credit_id: null, credit_nom: null, sens: null, envoye: false, cree: edition ? edition.cree : new Date().toISOString() };
+  if (t === "credit") {
+    const c = creditChoisi();
+    s.sens = $("#sens").value; s.libelle = $("#libelle").value.trim() || null;
+    if (c) { s.credit_id = c.id; if ($("#conv")) { s.montant_recu = nombre($("#conv").value); s.devise_recue = c.devise; } }
+    else { s.credit_nom = $("#credit_nom").value.trim().replace(/\s+/g, " "); if (!s.credit_nom) return toast("Nom à saisir"); }
+  } else if (t === "change") {
     s.montant_recu = nombre($("#recu").value); s.devise_recue = $("#devise_recue").value;
     if (!s.montant_recu || s.montant_recu <= 0) return toast("Montant reçu à saisir");
     if (s.devise === s.devise_recue) return toast("Les deux devises sont identiques");
@@ -186,8 +214,10 @@ async function montrer(vue) {
 }
 
 // ---------- liste ----------
-const ICONES = { depense: "🧾", change: "🔄", vente: "💰" };
+const nomCredit = s => s.credit_nom || (((catalogue && catalogue.credits) || []).find(p => p.id === s.credit_id) || {}).nom || "Crédit";
+const ICONES = { depense: "🧾", change: "🔄", vente: "💰", credit: "🤝" };
 function resume(s) {
+  if (s.type === "credit") return `${s.sens === "recu" ? "+" : "−"}${fmt(s.montant)} ${s.devise} ${s.sens === "recu" ? "reçu" : "remboursé"}`;
   if (s.type === "change") return `${fmt(s.montant)} ${s.devise} → ${fmt(s.montant_recu)} ${s.devise_recue}`;
   return `${s.type === "vente" ? "+" : "−"}${fmt(s.montant)} ${s.devise}`;
 }
@@ -195,12 +225,12 @@ async function dessinerListe() {
   const toutesS = (await toutes()).sort((a, b) => b.date.localeCompare(a.date) || b.cree.localeCompare(a.cree));
   const aEnvoyer = toutesS.filter(s => !s.envoye);
   const totaux = {};
-  for (const s of aEnvoyer) if (s.type !== "change") { const k = s.devise; totaux[k] = (totaux[k] || 0) + (s.type === "vente" ? s.montant : -s.montant); }
+  for (const s of aEnvoyer) if (s.type !== "change") { const k = s.devise; totaux[k] = (totaux[k] || 0) + (s.type === "vente" || s.sens === "recu" ? s.montant : -s.montant); }
   let h = `<p class="petit">${aEnvoyer.length} saisie(s) à envoyer · ` +
     (Object.keys(totaux).length ? Object.entries(totaux).map(([d, v]) => `${v >= 0 ? "+" : "−"}${fmt(Math.abs(v))} ${d}`).join(" · ") : "aucun montant") + "</p>";
   if (!toutesS.length) h += `<p class="petit">Aucune saisie pour l'instant.</p>`;
   for (const s of toutesS) {
-    h += `<div class="carte ${s.envoye ? "verrou" : ""}"><div class="rangee"><h3>${ICONES[s.type]} ${esc(s.libelle || "Change")}</h3><span class="m">${esc(resume(s))}</span></div>
+    h += `<div class="carte ${s.envoye ? "verrou" : ""}"><div class="rangee"><h3>${ICONES[s.type]} ${esc(s.type === "credit" ? nomCredit(s) + (s.libelle ? " · " + s.libelle : "") : (s.libelle || "Change"))}</h3><span class="m">${esc(resume(s))}</span></div>
       <div class="petit">${s.date}${s.categorie ? " · " + esc(s.categorie) + " › " + esc(s.sous_categorie) : ""}${s.voyage_id ? " · ✈️" : ""}${s.photo ? " · 📷" : ""}${s.envoye ? " · 🔒 envoyée" : ""}</div>`;
     if (!s.envoye) h += `<div class="actions"><button data-edit="${s.uid}">✏️ Modifier</button><button class="danger" data-del="${s.uid}">🗑 Supprimer</button></div>`;
     h += "</div>";
@@ -216,7 +246,7 @@ async function dessinerListe() {
 
 // ---------- export / catalogue ----------
 const csvCase = v => { const t = v == null ? "" : String(v); return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
-const COLONNES = ["uid", "type", "date", "montant", "devise", "categorie", "sous_categorie", "libelle", "voyage_id", "montant_eur", "montant_recu", "devise_recue", "photo"];
+const COLONNES = ["uid", "type", "date", "montant", "devise", "categorie", "sous_categorie", "libelle", "voyage_id", "montant_eur", "montant_recu", "devise_recue", "photo", "credit_id", "credit_nom", "sens"];
 async function construireZip(tout) {
   const lignes = (await toutes()).filter(s => tout || !s.envoye).sort((a, b) => a.date.localeCompare(b.date));
   if (!lignes.length) return null;
@@ -232,7 +262,7 @@ async function construireZip(tout) {
 }
 async function dessinerReglages() {
   const toutesS = await toutes(), n = toutesS.filter(s => !s.envoye).length;
-  const cat = catalogue ? `Catalogue du ${esc(catalogue.genere_le)} : ${catalogue.categories.length} catégories, ${catalogue.voyages.length} voyage(s), devises ${esc(catalogue.devises.join(", "))}.` : "Aucun catalogue chargé.";
+  const cat = catalogue ? `Catalogue du ${esc(catalogue.genere_le)} : ${catalogue.categories.length} catégories, ${catalogue.voyages.length} voyage(s), ${(catalogue.credits || []).length} crédit(s), devises ${esc(catalogue.devises.join(", "))}.` : "Aucun catalogue chargé.";
   const der = reglages.derniere_export ? `Dernier export : ${reglages.derniere_export.slice(0, 10)}` : "Jamais exporté";
   $("#vue-reglages").innerHTML = `
     <div class="carte"><h3>📦 Envoyer les saisies au PC</h3>
