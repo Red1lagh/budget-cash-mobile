@@ -223,23 +223,73 @@ $("#form").addEventListener("submit", async ev => {
   await enregistrer(s);
   const etait = !!edition; edition = null;
   toast(etait ? "Modifié ✓" : "Enregistré ✓");
-  dessinerForm(); majRappel();
+  dessinerForm(); majRappel(); majSoldes(false);
 });
 $("#types").addEventListener("click", e => { const b = e.target.closest("button"); if (b) { typeCourant = b.dataset.type; edition = null; dessinerForm(); } });
+
+// ---------- solde des espèces en poche (information, pas une transaction) ----------
+// Dernier solde saisi + effet des saisies faites depuis (créées après lui et datées à partir de sa date).
+function effet(s, devise) {
+  switch (s.type) {
+    case "depense": return s.devise === devise ? -s.montant : 0;
+    case "vente": return s.devise === devise ? s.montant : 0;
+    case "credit": return s.devise === devise ? (s.sens === "recu" ? s.montant : -s.montant) : 0;
+    case "change": return (s.devise === devise ? -s.montant : 0) + (s.devise_recue === devise ? s.montant_recu : 0);
+    default: return 0;
+  }
+}
+const dernierSolde = (lst, devise) => lst.filter(s => s.type === "solde" && s.devise === devise).sort((a, b) => b.cree.localeCompare(a.cree))[0] || null;
+function soldeCourant(lst, devise) {
+  const ref = dernierSolde(lst, devise); if (!ref) return null;
+  return ref.montant + lst.filter(s => s.type !== "solde" && s.cree > ref.cree && s.date >= ref.date).reduce((t, s) => t + effet(s, devise), 0);
+}
+async function majSoldes(ouvert) {
+  const lst = await toutes(), el = $("#soldes");
+  const jour = d => d ? d.date.slice(8, 10) + "/" + d.date.slice(5, 7) : "";
+  const cases = SUIVIES.map(d => {
+    const v = soldeCourant(lst, d), ref = dernierSolde(lst, d);
+    return `<div><div class="petit">${d}</div><div class="gros-chiffre">${v === null ? "—" : fmt(v)}</div><div class="petit">${ref ? "compté le " + jour(ref) : "à renseigner"}</div></div>`;
+  }).join("");
+  el.innerHTML = `<div class="rangee"><h3>💶 Espèces en poche</h3><button type="button" class="petit-bouton" id="majSolde">✏️ Mettre à jour</button></div>
+    <div class="deux">${cases}</div>
+    <div id="formSolde" ${ouvert ? "" : "hidden"}>
+      <p class="petit">Compte ce que tu as vraiment. Ce n'est pas une transaction : c'est une information, ensuite tes saisies la mettent à jour.</p>
+      <div class="ligne2"><label class="champ">Solde EUR<input id="soldeEUR" inputmode="decimal" placeholder="inchangé"></label>
+      <label class="champ">Solde MAD<input id="soldeMAD" inputmode="decimal" placeholder="inchangé"></label></div>
+      <label class="champ">Date du comptage<input id="soldeDate" type="date" value="${aujourdhui()}"></label>
+      <button type="button" class="gros" id="enregSolde">Enregistrer le solde</button></div>`;
+  $("#majSolde").addEventListener("click", () => { $("#formSolde").hidden = !$("#formSolde").hidden; });
+  $("#enregSolde").addEventListener("click", async () => {
+    let n = 0; const date = $("#soldeDate").value || aujourdhui();
+    for (const d of SUIVIES) {
+      const m = nombre($("#solde" + d).value);
+      if (m === null) continue;
+      if (m < 0) return toast("Solde négatif impossible");
+      await enregistrer({ uid: uuid(), type: "solde", date, montant: m, devise: d, categorie: null, sous_categorie: null, libelle: null, voyage_id: null,
+        montant_eur: null, montant_recu: null, devise_recue: null, photo: null, credit_id: null, credit_nom: null, credit_type: null, sens: null,
+        envoye: false, cree: new Date().toISOString() });
+      n++;
+    }
+    if (!n) return toast("Saisis au moins un solde");
+    toast("Solde enregistré ✓"); majSoldes(false); majRappel();
+  });
+}
 
 // ---------- navigation ----------
 $("#nav").addEventListener("click", e => { const b = e.target.closest("button"); if (b) montrer(b.dataset.vue); });
 async function montrer(vue) {
   document.querySelectorAll("#nav button").forEach(b => b.classList.toggle("actif", b.dataset.vue === vue));
   $("#vue-saisie").hidden = vue !== "saisie"; $("#vue-liste").hidden = vue !== "liste"; $("#vue-reglages").hidden = vue !== "reglages";
+  if (vue === "saisie") await majSoldes(false);
   if (vue === "liste") await dessinerListe();
   if (vue === "reglages") await dessinerReglages();
 }
 
 // ---------- liste ----------
 const nomCredit = s => s.credit_nom || (((catalogue && catalogue.credits) || []).find(p => p.id === s.credit_id) || {}).nom || "Crédit";
-const ICONES = { depense: "🧾", change: "🔄", vente: "💰", credit: "🤝" };
+const ICONES = { depense: "🧾", change: "🔄", vente: "💰", credit: "🤝", solde: "🧮" };
 function resume(s) {
+  if (s.type === "solde") return `${fmt(s.montant)} ${s.devise} en poche`;
   if (s.type === "credit") return `${s.sens === "recu" ? "+" : "−"}${fmt(s.montant)} ${s.devise} ${s.sens === "recu" ? "reçu" : "remboursé"}`;
   if (s.type === "change") return `${fmt(s.montant)} ${s.devise} → ${fmt(s.montant_recu)} ${s.devise_recue}`;
   return `${s.type === "vente" ? "+" : "−"}${fmt(s.montant)} ${s.devise}`;
@@ -248,14 +298,14 @@ async function dessinerListe() {
   const toutesS = (await toutes()).sort((a, b) => b.date.localeCompare(a.date) || b.cree.localeCompare(a.cree));
   const aEnvoyer = toutesS.filter(s => !s.envoye);
   const totaux = {};
-  for (const s of aEnvoyer) if (s.type !== "change") { const k = s.devise; totaux[k] = (totaux[k] || 0) + (s.type === "vente" || s.sens === "recu" ? s.montant : -s.montant); }
+  for (const s of aEnvoyer) if (s.type !== "change" && s.type !== "solde") { const k = s.devise; totaux[k] = (totaux[k] || 0) + (s.type === "vente" || s.sens === "recu" ? s.montant : -s.montant); }
   let h = `<p class="petit">${aEnvoyer.length} saisie(s) à envoyer · ` +
     (Object.keys(totaux).length ? Object.entries(totaux).map(([d, v]) => `${v >= 0 ? "+" : "−"}${fmt(Math.abs(v))} ${d}`).join(" · ") : "aucun montant") + "</p>";
   if (!toutesS.length) h += `<p class="petit">Aucune saisie pour l'instant.</p>`;
   for (const s of toutesS) {
-    h += `<div class="carte ${s.envoye ? "verrou" : ""}"><div class="rangee"><h3>${ICONES[s.type]} ${esc(s.type === "credit" ? nomCredit(s) + (s.libelle ? " · " + s.libelle : "") : (s.libelle || "Change"))}</h3><span class="m">${esc(resume(s))}</span></div>
+    h += `<div class="carte ${s.envoye ? "verrou" : ""}"><div class="rangee"><h3>${ICONES[s.type]} ${esc(s.type === "solde" ? "Solde compté" : s.type === "credit" ? nomCredit(s) + (s.libelle ? " · " + s.libelle : "") : (s.libelle || "Change"))}</h3><span class="m">${esc(resume(s))}</span></div>
       <div class="petit">${s.date}${s.categorie ? " · " + esc(s.categorie) + " › " + esc(s.sous_categorie) : ""}${s.voyage_id ? " · ✈️" : ""}${s.photo ? " · 📷" : ""}${s.envoye ? " · 🔒 envoyée" : ""}</div>`;
-    if (!s.envoye) h += `<div class="actions"><button data-edit="${s.uid}">✏️ Modifier</button><button class="danger" data-del="${s.uid}">🗑 Supprimer</button></div>`;
+    if (!s.envoye) h += `<div class="actions">${s.type === "solde" ? "" : `<button data-edit="${s.uid}">✏️ Modifier</button>`}<button class="danger" data-del="${s.uid}">🗑 Supprimer</button></div>`;
     h += "</div>";
   }
   const v = $("#vue-liste"); v.innerHTML = h;
@@ -263,7 +313,7 @@ async function dessinerListe() {
     edition = (await toutes()).find(s => s.uid === b.dataset.edit); typeCourant = edition.type; await montrer("saisie"); dessinerForm();
   }));
   v.querySelectorAll("[data-del]").forEach(b => b.addEventListener("click", async () => {
-    if (confirm("Supprimer cette saisie ?")) { await supprimer(b.dataset.del); await dessinerListe(); majRappel(); }
+    if (confirm("Supprimer cette saisie ?")) { await supprimer(b.dataset.del); await dessinerListe(); majRappel(); majSoldes(false); }
   }));
 }
 
@@ -271,17 +321,27 @@ async function dessinerListe() {
 const csvCase = v => { const t = v == null ? "" : String(v); return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
 const COLONNES = ["uid", "type", "date", "montant", "devise", "categorie", "sous_categorie", "libelle", "voyage_id", "montant_eur", "montant_recu", "devise_recue", "photo", "credit_id", "credit_nom", "sens", "credit_type"];
 async function construireZip(tout) {
-  const lignes = (await toutes()).filter(s => tout || !s.envoye).sort((a, b) => a.date.localeCompare(b.date));
+  const locales = await toutes();
+  const lignes = locales.filter(s => tout || !s.envoye).sort((a, b) => a.date.localeCompare(b.date));
   if (!lignes.length) return null;
+  // Solde compté = espèces au moment du comptage ; l'outil compare des fins de journée : on ajoute ce qui a été saisi
+  // le même jour après le comptage. On n'envoie que le dernier solde de chaque jour et de chaque devise.
+  const derniers = new Map();
+  for (const s of lignes.filter(x => x.type === "solde")) { const k = s.date + s.devise; if (!derniers.has(k) || derniers.get(k).cree < s.cree) derniers.set(k, s); }
+  const aEnvoyer = lignes.filter(s => s.type !== "solde" || derniers.get(s.date + s.devise) === s);
+  for (const s of aEnvoyer) if (s.type === "solde") {
+    const fin = s.montant + locales.filter(x => x.type !== "solde" && x.date === s.date && x.cree > s.cree).reduce((t, x) => t + effet(x, s.devise), 0);
+    s.montant_export = Math.max(0, Math.round(fin * 100) / 100);
+  }
   const enc = new TextEncoder(), fichiers = [];
   const csv = [COLONNES.join(",")];
-  for (const s of lignes) {
+  for (const s of aEnvoyer) {
     const nomPhoto = s.photo ? `${s.uid}.jpg` : "";
-    csv.push(COLONNES.map(c => csvCase(c === "photo" ? nomPhoto : s[c])).join(","));
+    csv.push(COLONNES.map(c => csvCase(c === "photo" ? nomPhoto : c === "montant" && s.type === "solde" ? s.montant_export : s[c])).join(","));
     if (s.photo) fichiers.push({ nom: `photos/${nomPhoto}`, octets: new Uint8Array(await s.photo.arrayBuffer()) });
   }
   fichiers.unshift({ nom: "saisies.csv", octets: enc.encode("﻿" + csv.join("\n") + "\n") });
-  return { blob: Zip.creer(fichiers), uids: lignes.map(s => s.uid), nom: `especes_${aujourdhui()}.zip`, nb: lignes.length };
+  return { blob: Zip.creer(fichiers), uids: lignes.map(s => s.uid), nom: `especes_${aujourdhui()}.zip`, nb: aEnvoyer.length };
 }
 async function dessinerReglages() {
   const toutesS = await toutes(), n = toutesS.filter(s => !s.envoye).length;
@@ -340,7 +400,7 @@ async function majRappel() {
 // ---------- démarrage ----------
 (async () => {
   await ouvrirBD();
-  remplirPays(); dessinerForm(); majRappel();
+  remplirPays(); dessinerForm(); majRappel(); majSoldes(false);
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 })();

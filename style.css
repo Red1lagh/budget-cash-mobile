@@ -34,3 +34,6 @@ input, select, textarea { width:100%; font-size:18px; padding:12px; margin-top:4
 .rangee .m { font-weight:700; white-space:nowrap; }
 .actions { display:flex; gap:8px; margin-top:8px; }
 .actions button { flex:1; padding:10px; border-radius:10px; border:1px solid var(--bord); background:var(--carte); color:var(--texte); font-size:15px; }
+.deux { display:grid; grid-template-columns:1fr 1fr; gap:8px; text-align:center; }
+.gros-chiffre { font-size:26px; font-weight:700; }
+.petit-bouton { padding:6px 10px; border-radius:10px; border:1px solid var(--bord); background:var(--carte); color:var(--texte); font-size:14px; }
